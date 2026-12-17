@@ -2,22 +2,22 @@
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
     <title>AltTab (unlocked)</title>
-    <link>https://github.com/filipef101/alt-tab-macos-free/releases</link>
+    <link>https://github.com/ihciah/alt-tab-macos-free/releases</link>
     <description>Builds of alt-tab-macos with the Pro gating removed.</description>
     <language>en</language>
     <item>
-      <title>11.4.3</title>
-      <pubDate>Wed, 05 Aug 2026 17:50:29 GMT</pubDate>
-      <sparkle:version>11.4.3</sparkle:version>
-      <sparkle:shortVersionString>11.4.3</sparkle:shortVersionString>
+      <title>11.12.0</title>
+      <pubDate>Thu, 17 Dec 2026 17:27:17 GMT</pubDate>
+      <sparkle:version>11.12.0</sparkle:version>
+      <sparkle:shortVersionString>11.12.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
-      <sparkle:releaseNotesLink>https://github.com/filipef101/alt-tab-macos-free/releases/tag/v11.4.3-unlocked</sparkle:releaseNotesLink>
-      <enclosure url="https://github.com/filipef101/alt-tab-macos-free/releases/download/v11.4.3-unlocked/AltTab-11.4.3-unlocked.zip"
-                 sparkle:version="11.4.3"
-                 sparkle:shortVersionString="11.4.3"
-                 length="4593704"
+      <sparkle:releaseNotesLink>https://github.com/ihciah/alt-tab-macos-free/releases/tag/v11.12.0-unlocked</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/ihciah/alt-tab-macos-free/releases/download/v11.12.0-unlocked/AltTab-11.12.0-unlocked.zip"
+                 sparkle:version="11.12.0"
+                 sparkle:shortVersionString="11.12.0"
+                 length="3336466"
                  type="application/octet-stream"
-                 sparkle:edSignature="j4FslR9W9Pu4MSmGoBNa8kGEd/kYnnQe29hSNSLWeH5g5wgAI2Yu39b3iHy1IhSH2hmtvNHYXIqst7S2SUxXDA==" />
+                 sparkle:edSignature="f+ZmJJs1qOCgsINd/BFIs9YbPa8L/+v5l1oFwk/sVLPccTB6zqyHTAx9qO4tjjOY+O8TTGM9uNJQui9tAAh2Bw==" />
     </item>
   </channel>
 </rss>
