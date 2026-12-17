@@ -27,7 +27,8 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # Keep the current toolchain while avoiding arm64 runner acquisition capacity limits.
+    runs-on: macos-26-intel
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4

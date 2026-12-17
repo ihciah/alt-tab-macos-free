@@ -36,6 +36,9 @@ CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO
 OTHER_CODE_SIGN_FLAGS = --timestamp --deep --options runtime $SIGN_KEYCHAIN_FLAG
 ENABLE_HARDENED_RUNTIME = YES
 
+// Release artifacts must remain universal on both Intel and Apple Silicon build hosts.
+ARCHS = arm64 x86_64
+ONLY_ACTIVE_ARCH = NO
 MACOSX_DEPLOYMENT_TARGET = 12.0
 SWIFT_TREAT_WARNINGS_AS_ERRORS = NO
 EOF
@@ -45,6 +48,7 @@ xcodebuild -project alt-tab-macos.xcodeproj -scheme Release -configuration Relea
 
 APP="$SRC/DerivedData/Build/Products/Release/AltTab.app"
 ZIP="$OUT/AltTab-$VERSION-unlocked.zip"
+lipo -info "$APP/Contents/MacOS/AltTab" | grep -E 'x86_64.*arm64|arm64.*x86_64' >/dev/null
 SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
 SIGN_FLAGS=(--force --sign "$SIGN_IDENTITY" --options runtime --timestamp)
 [ -z "${SIGN_KEYCHAIN:-}" ] || SIGN_FLAGS+=(--keychain "$SIGN_KEYCHAIN")
