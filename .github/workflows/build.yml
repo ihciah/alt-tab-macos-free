@@ -27,8 +27,8 @@ permissions:
 
 jobs:
   build:
-    # Keep the current toolchain while avoiding arm64 runner acquisition capacity limits.
-    runs-on: macos-26-intel
+    # Current upstream uses macOS 27 SDK APIs while retaining universal macOS 12+ binaries.
+    runs-on: xcode-27
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
