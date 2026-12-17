@@ -72,8 +72,8 @@ def patch_license_manager(root):
 # Our appcast and the public half of the EdDSA key CI signs it with. Pointing Sparkle here does
 # double duty: updates keep working, and the app can no longer fetch upstream's feed and replace
 # itself with the official locked build. Both values are public by design.
-APPCAST_URL = "https://raw.githubusercontent.com/filipef101/alt-tab-macos-free/main/appcast.xml"
-SPARKLE_PUBLIC_KEY = "ZOx0zSag7m9xuMlglaT7NPnwTcOcVLdDdYsC52UxkfQ="
+APPCAST_URL = "https://raw.githubusercontent.com/ihciah/alt-tab-macos-free/main/appcast.xml"
+SPARKLE_PUBLIC_KEY = "WkKe4hCIqEEMjlRUwZgCk84W6ptMaxgAAx/SoKTeyxQ="
 
 
 def patch_sparkle(root):

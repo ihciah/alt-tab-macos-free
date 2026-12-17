@@ -67,7 +67,7 @@ def main():
       <sparkle:version>{escape(version)}</sparkle:version>
       <sparkle:shortVersionString>{escape(version)}</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
-      <sparkle:releaseNotesLink>https://github.com/filipef101/alt-tab-macos-free/releases/tag/v{escape(version)}-unlocked</sparkle:releaseNotesLink>
+      <sparkle:releaseNotesLink>{escape(url.rsplit('/download/', 1)[0])}/tag/v{escape(version)}-unlocked</sparkle:releaseNotesLink>
       <enclosure url="{escape(url)}"
                  sparkle:version="{escape(version)}"
                  sparkle:shortVersionString="{escape(version)}"

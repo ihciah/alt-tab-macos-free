@@ -8,16 +8,16 @@ rebuilt from upstream automatically. GPL-3.0, in both directions.
 Requires macOS 12 or newer. Universal binary, Apple Silicon and Intel.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/filipef101/alt-tab-macos-free/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/ihciah/alt-tab-macos-free/main/scripts/install.sh | bash
 ```
 
-It downloads the [latest release](https://github.com/filipef101/alt-tab-macos-free/releases/latest),
+It downloads the [latest release](https://github.com/ihciah/alt-tab-macos-free/releases/latest),
 verifies the signature, backs up whatever AltTab you already have into
 `~/Library/Application Support/AltTab-backups/`, installs, and launches.
 
 No `sudo`, and it doesn't want your password: `/Applications` is writable by admin users and
 `tccutil` acts on your own TCC database. If a `curl | bash` one-liner ever asks for a password,
-that's your cue to read it first — [this one is 90 lines](scripts/install.sh).
+that's your cue to [read this installer before running it](scripts/install.sh).
 
 Then grant **Accessibility** in System Settings → Privacy & Security. AltTab cannot switch
 windows without it, so this step isn't optional; the installer opens the right pane for you. Add
@@ -32,22 +32,23 @@ osascript -e 'quit app "AltTab"'
 ditto /Applications/AltTab.app ~/Desktop/AltTab-backup.app   # if you have one already
 rm -rf /Applications/AltTab.app
 ditto ~/Downloads/AltTab.app /Applications/AltTab.app
-xattr -dr com.apple.quarantine /Applications/AltTab.app
-tccutil reset Accessibility com.lwouis.alt-tab-macos
-tccutil reset ScreenCapture com.lwouis.alt-tab-macos
 open /Applications/AltTab.app
 ```
 
-The `xattr` line matters when you download through a browser. Browsers tag downloads with
-`com.apple.quarantine`, and these builds aren't notarized, so Gatekeeper blocks the first launch
-with *"Apple could not verify AltTab is free of malware."* Removing the tag avoids that.
-Control-clicking the app no longer helps — macOS 15 removed that bypass — so the only GUI route
-is System Settings → Privacy & Security → **Open Anyway** after a blocked launch. The installer
-script sidesteps all of this by downloading with `curl`, which never sets the flag.
+Releases are Developer ID-signed and notarized by Apple, so Gatekeeper can verify them normally;
+removing the quarantine attribute is neither necessary nor recommended.
 
-The `tccutil` lines clear the permission entry belonging to your previous AltTab. macOS binds a
-grant to the bundle ID *and* the code signature, so a grant made for upstream's Developer ID
-build won't transfer: Accessibility looks enabled while the app stays blind.
+macOS binds a permission grant to the bundle ID *and* the code signature. Upgrading from an older
+self-signed release changes that identity once, so if the new app cannot see windows, clear its
+old grants and enable them again:
+
+```bash
+tccutil reset Accessibility com.lwouis.alt-tab-macos
+tccutil reset ScreenCapture com.lwouis.alt-tab-macos
+```
+
+For clarity — a grant from upstream's Developer ID also has a different identity. The installer
+handles these one-time permission resets automatically.
 
 </details>
 
@@ -116,22 +117,27 @@ only injected by upstream's release CI. Nothing is sent anywhere.
 In-app updates work: AltTab checks this repo's appcast on its usual schedule, and "Check for
 updates…" in the menubar does what you'd expect. Re-running the install command is equally fine.
 
-Permissions survive updates, which is the whole reason releases are signed rather than ad-hoc:
+Permissions survive updates signed by the same Developer ID team:
 
 ```bash
-codesign -d -r- /Applications/AltTab.app
-# designated => identifier "com.lwouis.alt-tab-macos" and certificate root = H"893558f1deac936ccceaa806fb1e20d0772e09f8"
+codesign -dvv /Applications/AltTab.app
+# Authority=Developer ID Application: <name from the signing secret>
+# TeamIdentifier=<release-team-id>
+
+spctl --assess --type execute --verbose=4 /Applications/AltTab.app
+# accepted
+# source=Notarized Developer ID
 ```
 
-macOS remembers a permission grant against that requirement. Ad-hoc signing produces
-`cdhash H"..."` instead, which changes on every single build — that's why self-built apps
-normally lose Accessibility on every update. A certificate pins the requirement to the cert
-rather than the bytes, so grants survive.
+macOS remembers a permission grant against the bundle's designated requirement. Ad-hoc signing
+produces `cdhash H"..."`, which changes on every build; a Developer ID signature instead binds
+the requirement to the team identifier and certificate chain. The first upgrade from this repo's
+old self-signed identity therefore needs one permission reset, while subsequent Developer ID
+updates retain their grants.
 
-The fingerprint above is worth checking after any update: it's the only thing distinguishing a
-build from this repo from any other app claiming the same bundle ID. The private key lives in
-GitHub Actions secrets, never in this repository, and the installer only resets permissions when
-the signing identity actually changed.
+The build verifies the signed, notarized, and stapled app before recreating the final ZIP for
+publication. The installer checks both the expected team ID and Gatekeeper's assessment before
+replacing an installed app.
 
 ## How it stays current
 
@@ -156,11 +162,12 @@ shipping something still locked.
 
 ## Known caveats
 
-- **Not notarized.** You're trusting a binary built by this repo's CI. It's reproducible from the
-  `unlocked` branch if you'd rather compile it yourself, which is the honest recommendation for
-  anything you're about to hand Accessibility permission to.
-- **Self-signed, so Gatekeeper never trusts it.** Irrelevant when you install via the script,
-  awkward if you download through a browser (see the manual install above).
+- **One-time permission migration.** Upgrading from the older self-signed releases changes the
+  designated requirement. The installer detects that change and resets Accessibility and Screen
+  Recording so fresh grants can bind to the Developer ID signature.
+- **You're still trusting a third-party build.** Apple notarization checks malware and signing
+  requirements, not whether you endorse this fork's changes; inspect `unlocked` and the tooling
+  before granting accessibility access if that distinction matters to you.
 - **Same bundle ID as upstream**, so it replaces the official app rather than living beside it.
   Don't leave a second AltTab bundle in `/Applications` — macOS resolves bundle IDs to whichever
   copy it feels like.
@@ -181,17 +188,44 @@ shipping something still locked.
 - **`main` is force-pushed daily.** It's a mirror, not a working branch. Anything committed there
   directly is lost on the next sync; the tooling lives on `tooling`.
 
+## Signing and notarization in CI
+
+Every CI build requires a Developer ID Application identity and App Store Connect API key;
+missing credentials or a rejected notarization stops artifact upload and publication.
+
+| Actions secret | Contents |
+|---|---|
+| `SIGNING_P12_BASE64` | Base64-encoded P12 containing the Developer ID certificate and private key |
+| `SIGNING_P12_PASSWORD` | Password for that P12 |
+| `SIGNING_IDENTITY` | Full `Developer ID Application: …` certificate common name expected by CI |
+| `SIGNING_TEAM_ID` | Authorized release team ID, checked independently from the certificate name |
+| `APP_STORE_CONNECT_API_KEY_BASE64` | Base64-encoded App Store Connect `.p8` private key |
+| `APP_STORE_CONNECT_KEY_ID` | The API key's ID |
+| `APP_STORE_CONNECT_ISSUER_ID` | Issuer UUID for the team API key |
+
+`SPARKLE_ED_PRIVATE_KEY` is a separate Ed25519 key required to sign the appcast for every release;
+its public half is baked into the app by `unlock_pro.py`. The build validates it before starting a
+release, submits the ZIP to Apple with `notarytool`, staples the returned ticket to `AltTab.app`,
+recreates the ZIP, and only then uploads artifacts, publishes releases, or generates the appcast.
+
 ## Building it yourself
 
 ```bash
 git clone --branch v11.4.3 https://github.com/lwouis/alt-tab-macos.git src
 python3 scripts/unlock_pro.py src
+
+export SIGN_IDENTITY='Developer ID Application: Your Name (TEAMID)'
+export DEVELOPMENT_TEAM='TEAMID'
+export EXPECTED_TEAM_ID="$DEVELOPMENT_TEAM"
+export APP_STORE_CONNECT_API_KEY_PATH="$HOME/.appstoreconnect/private_keys/AuthKey_KEYID.p8"
+export APP_STORE_CONNECT_KEY_ID='KEYID'
+export APP_STORE_CONNECT_ISSUER_ID='ISSUER-UUID'
 bash scripts/build.sh src 11.4.3
 ```
 
-Produces an ad-hoc-signed `dist/AltTab-11.4.3-unlocked.zip`. Set `SIGN_IDENTITY` (and
-`SIGN_KEYCHAIN` if it isn't in the default search list) to sign with your own certificate
-instead.
+If the signing identity is not in the default keychain search list, also set `SIGN_KEYCHAIN`.
+The final `dist/AltTab-11.4.3-unlocked.zip` is Developer ID-signed, notarized, and stapled. There
+is no unsigned fallback.
 
 The version argument is load-bearing: upstream's Info.plist takes `CURRENT_PROJECT_VERSION` from
 their release CI, and without it `App.version`'s force-cast crashes the app on launch.

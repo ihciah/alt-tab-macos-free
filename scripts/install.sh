@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Install the latest unlocked AltTab build.
 #
-#   curl -fsSL https://raw.githubusercontent.com/filipef101/alt-tab-macos-free/main/scripts/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/ihciah/alt-tab-macos-free/main/scripts/install.sh | bash
 #
 # No sudo: /Applications is writable by admin users and tccutil works on your own TCC database.
 # If anything here asks you for a password, something is wrong — stop and read the script.
 set -euo pipefail
 
-REPO="${REPO:-filipef101/alt-tab-macos-free}"
+REPO="${REPO:-ihciah/alt-tab-macos-free}"
+EXPECTED_TEAM_ID="${EXPECTED_TEAM_ID:-7WWF5H56XP}"
 APP="/Applications/AltTab.app"
 BUNDLE_ID="com.lwouis.alt-tab-macos"
 BACKUPS="$HOME/Library/Application Support/AltTab-backups"
@@ -22,17 +23,33 @@ fail() { printf '\033[31merror:\033[0m %s\n' "$1" >&2; exit 1; }
 [ -w /Applications ] || fail "/Applications isn't writable by your user — you need an admin account"
 
 say "Finding the latest release"
-url=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
-  | sed -n 's/.*"browser_download_url": *"\([^"]*\.zip\)".*/\1/p' | head -1)
-[ -n "$url" ] || fail "no release asset found for $REPO"
-version=$(basename "$url" | sed -E 's/^AltTab-(.*)-unlocked\.zip$/\1/')
+release="$TMP/release.json"
+curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" -o "$release"
+tag=$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$release")
+case "$tag" in
+  v*-unlocked) version="${tag#v}"; version="${version%-unlocked}" ;;
+  *) fail "unexpected release tag: ${tag:-unknown}" ;;
+esac
+[ -n "$version" ] || fail "release version is empty"
+
+# Use only the exact asset associated with this tag; do not guess from the first ZIP listed.
+url="https://github.com/$REPO/releases/download/$tag/AltTab-$version-unlocked.zip"
 say "Downloading AltTab $version"
 curl -fsSL "$url" -o "$TMP/AltTab.zip"
 ditto -x -k "$TMP/AltTab.zip" "$TMP/extracted"
 new="$TMP/extracted/AltTab.app"
 [ -d "$new" ] || fail "the downloaded archive didn't contain AltTab.app"
+[ "$(defaults read "$new/Contents/Info.plist" CFBundleIdentifier)" = "$BUNDLE_ID" ] \
+  || fail "unexpected bundle identifier"
+[ "$(defaults read "$new/Contents/Info.plist" CFBundleShortVersionString)" = "$version" ] \
+  || fail "short version does not match the release tag"
+[ "$(defaults read "$new/Contents/Info.plist" CFBundleVersion)" = "$version" ] \
+  || fail "build version does not match the release tag"
 
 codesign --verify --deep --strict "$new" || fail "downloaded app failed signature verification"
+team=$(codesign -dvv "$new" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+[ "$team" = "$EXPECTED_TEAM_ID" ] || fail "unexpected Developer Team ID: ${team:-unknown}"
+spctl --assess --type execute --verbose=4 "$new" || fail "downloaded app is not notarized by Apple"
 new_req=$(codesign -d -r- "$new" 2>&1 | sed -n 's/^designated => //p')
 say "Signed as: ${new_req:-unknown}"
 
@@ -53,8 +70,6 @@ pkill -f "$APP/Contents/MacOS/AltTab" 2>/dev/null || true
 say "Installing to $APP"
 rm -rf "$APP"
 ditto "$new" "$APP"
-# curl doesn't set com.apple.quarantine, but a re-run over a browser-downloaded copy might have.
-xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
 
 # macOS binds a permission grant to the bundle ID *and* the code signature. Resetting when the
 # signature is unchanged would needlessly throw away a working grant, so only do it when the
