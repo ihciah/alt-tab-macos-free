@@ -66,6 +66,7 @@ jobs:
     outputs:
       version: ${{ steps.check.outputs.version }}
       changed: ${{ steps.check.outputs.changed }}
+      source: ${{ steps.publish.outputs.source }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -102,6 +103,7 @@ jobs:
           echo "$VERSION" > src/UNLOCKED_VERSION
 
       - name: Publish the patched source to the `unlocked` branch
+        id: publish
         if: steps.check.outputs.changed == 'true'
         env:
           VERSION: ${{ steps.check.outputs.version }}
@@ -120,16 +122,18 @@ jobs:
           Generated from lwouis/alt-tab-macos v$VERSION by scripts/unlock_pro.py on the tooling
           branch. Regenerated from pristine upstream on every run and force-pushed, so it never
           diverges and never conflicts."
+          echo "source=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           git push -f "https://x-access-token:$TOKEN@github.com/$REPO.git" unlocked
 
   build:
     needs: sync
     if: needs.sync.outputs.changed == 'true'
     permissions:
-      contents: write
+      contents: read
+      actions: write
+      checks: read
     uses: ./.github/workflows/build.yml
-    # Reusable workflows get no secrets unless told; without this the build silently signs ad-hoc.
-    secrets: inherit
     with:
       version: ${{ needs.sync.outputs.version }}
       release: true
+      source: ${{ needs.sync.outputs.source }}

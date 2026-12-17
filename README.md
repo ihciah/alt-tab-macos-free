@@ -152,6 +152,15 @@ upstream's master so this fork reads *1 commit ahead, 0 behind* rather than drif
 compares upstream's latest release to ours on a cheap Linux runner and stops there when nothing
 is new — only a genuine new version reaches the macOS build job.
 
+GitHub can cancel an unassigned hosted macOS job after 15 minutes. An Ubuntu controller retries
+that specific runner-acquisition failure up to 12 times, allowing three hours for capacity to
+become available. Only this acquisition condition is retried; compilation, signing, notarization,
+and publishing failures still stop immediately. Every attempt uses the same immutable source
+commit and a unique dispatch token, preventing stale or unrelated runs from being claimed.
+The inner arm64 worker has its own 180-minute execution timeout and receives the signing
+credentials; the controller only dispatches and watches. A newer controller explicitly
+supersedes older pending or live releases instead of silently losing its place in the queue.
+
 Nothing is ever merged or rebased. Every branch is regenerated from pristine upstream and
 force-pushed, so upstream changes cannot produce a conflict, by construction. The price is that
 `main` is disposable: edit `tooling`, never `main`, or your change is gone by morning.
