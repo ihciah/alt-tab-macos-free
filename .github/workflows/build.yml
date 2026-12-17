@@ -27,7 +27,7 @@ permissions:
 
 jobs:
   build:
-    # Current upstream uses macOS 27 SDK APIs while retaining universal macOS 12+ binaries.
+    # Current upstream requires the macOS 27 SDK; release artifacts target Apple Silicon only.
     runs-on: xcode-27
     timeout-minutes: 180
     steps:
@@ -40,6 +40,24 @@ jobs:
         with:
           ref: unlocked
           path: src
+
+      - name: Select Xcode 27.1
+        run: |
+          set -euo pipefail
+          developer_dir="/Applications/Xcode_27.1.app/Contents/Developer"
+          if [ ! -d "$developer_dir" ]; then
+            echo "Xcode 27.1 is required on the xcode-27 runner" >&2
+            xcodebuild -version
+            exit 1
+          fi
+          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$developer_dir" xcodebuild -version
+          sdk_version="$(DEVELOPER_DIR="$developer_dir" xcrun --sdk macosx --show-sdk-version)"
+          [ "$sdk_version" = "27.0" ] || {
+            echo "expected macOS 27 SDK, got $sdk_version" >&2
+            exit 1
+          }
+          printf 'Using macOS SDK %s\n' "$sdk_version"
 
       - name: Resolve version
         id: v

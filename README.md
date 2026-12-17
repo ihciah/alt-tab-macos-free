@@ -5,7 +5,7 @@ rebuilt from upstream automatically. GPL-3.0, in both directions.
 
 ## Install
 
-Requires macOS 12 or newer. Universal binary, Apple Silicon and Intel.
+Requires macOS 12 or newer on Apple Silicon. Releases contain only arm64 binaries.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ihciah/alt-tab-macos-free/main/scripts/install.sh | bash
