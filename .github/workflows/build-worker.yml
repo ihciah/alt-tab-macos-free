@@ -1,0 +1,259 @@
+name: build-worker
+run-name: arm64-release-dispatch-${{ inputs.dispatch_token || github.run_id }}
+
+concurrency:
+  # A newer authoritative build supersedes stale queue attempts and active releases.
+  group: arm64-build-${{ github.repository }}
+  cancel-in-progress: true
+
+# Builds an immutable unlocked source revision with mandatory signing and notarization.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        default: ''
+      release:
+        type: boolean
+        default: false
+      source:
+        type: string
+        default: unlocked
+      dispatch_token:
+        type: string
+        default: ''
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to stamp (defaults to source/UNLOCKED_VERSION)'
+        type: string
+      release:
+        description: 'Publish a GitHub release'
+        type: boolean
+        default: false
+      source:
+        description: 'Source commit SHA or unlocked branch'
+        type: string
+        default: unlocked
+      dispatch_token:
+        description: 'Opaque dispatch correlation token (defaults to this run ID)'
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    # Current upstream requires the macOS 27 SDK; release artifacts target Apple Silicon only.
+    runs-on: xcode-27
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: ci
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source }}
+          path: src
+
+      - name: Select Xcode 27.1
+        run: |
+          set -euo pipefail
+          developer_dir="/Applications/Xcode_27.1.app/Contents/Developer"
+          if [ ! -d "$developer_dir" ]; then
+            echo "Xcode 27.1 is required on the xcode-27 runner" >&2
+            xcodebuild -version
+            exit 1
+          fi
+          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$developer_dir" xcodebuild -version
+          sdk_version="$(DEVELOPER_DIR="$developer_dir" xcrun --sdk macosx --show-sdk-version)"
+          [ "$sdk_version" = "27.0" ] || {
+            echo "expected macOS 27 SDK, got $sdk_version" >&2
+            exit 1
+          }
+          printf 'Using macOS SDK %s\n' "$sdk_version"
+
+      - name: Resolve version
+        id: v
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version="$INPUT_VERSION"
+          [ -n "$version" ] || version=$(cat src/UNLOCKED_VERSION)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Validate release update key
+        if: inputs.release
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          : "${SPARKLE_ED_PRIVATE_KEY:?Missing SPARKLE_ED_PRIVATE_KEY; refusing to publish a stale appcast}"
+
+      - name: Import Developer ID signing identity
+        id: sign
+        env:
+          P12_BASE64: ${{ secrets.SIGNING_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.SIGNING_P12_PASSWORD }}
+          EXPECTED_IDENTITY: ${{ secrets.SIGNING_IDENTITY }}
+          EXPECTED_TEAM_ID: ${{ secrets.SIGNING_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          : "${P12_BASE64:?Missing SIGNING_P12_BASE64}"
+          : "${P12_PASSWORD:?Missing SIGNING_P12_PASSWORD}"
+          : "${EXPECTED_IDENTITY:?Missing SIGNING_IDENTITY}"
+          : "${EXPECTED_TEAM_ID:?Missing SIGNING_TEAM_ID}"
+
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          security list-keychains -d user | tr -d '" ' > "$RUNNER_TEMP/original-keychains.txt"
+          trap 'rm -f "$RUNNER_TEMP/identity.p12"' EXIT
+
+          password=$(openssl rand -hex 24)
+          printf '%s' "$P12_BASE64" | base64 -d > "$RUNNER_TEMP/identity.p12"
+          chmod 600 "$RUNNER_TEMP/identity.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/identity.p12" -k "$keychain" -P "$P12_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(cat "$RUNNER_TEMP/original-keychains.txt")
+
+          identity=$(security find-identity -v -p codesigning "$keychain" | awk -F '"' '/Developer ID Application:/{print $2}')
+          if [ -z "$identity" ] || [[ "$identity" == *$'\n'* ]]; then
+            echo "expected exactly one Developer ID Application identity" >&2
+            exit 1
+          fi
+          [ "$identity" = "$EXPECTED_IDENTITY" ] || {
+            echo "Developer ID identity does not match SIGNING_IDENTITY" >&2
+            exit 1
+          }
+          [[ "$identity" =~ \(([A-Z0-9]{10})\)$ ]] || {
+            echo "could not extract the team ID from the signing identity" >&2
+            exit 1
+          }
+          [ "${BASH_REMATCH[1]}" = "$EXPECTED_TEAM_ID" ] || {
+            echo "Developer ID team does not match SIGNING_TEAM_ID" >&2
+            exit 1
+          }
+          echo "identity=$identity" >> "$GITHUB_OUTPUT"
+          echo "team=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
+          echo "signing identity: $identity"
+
+      - name: Build, sign, notarize, and staple
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          SIGN_IDENTITY: ${{ steps.sign.outputs.identity }}
+          SIGN_KEYCHAIN: ${{ steps.sign.outputs.keychain }}
+          DEVELOPMENT_TEAM: ${{ steps.sign.outputs.team }}
+          EXPECTED_TEAM_ID: ${{ secrets.SIGNING_TEAM_ID }}
+          API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          : "${API_KEY_BASE64:?Missing APP_STORE_CONNECT_API_KEY_BASE64}"
+          : "${APP_STORE_CONNECT_KEY_ID:?Missing APP_STORE_CONNECT_KEY_ID}"
+          : "${APP_STORE_CONNECT_ISSUER_ID:?Missing APP_STORE_CONNECT_ISSUER_ID}"
+
+          api_key="$RUNNER_TEMP/notarization.p8"
+          export APP_STORE_CONNECT_API_KEY_PATH="$api_key"
+          trap 'rm -f "$api_key"' EXIT
+          printf '%s' "$API_KEY_BASE64" | base64 -d > "$api_key"
+          chmod 600 "$api_key"
+          bash ci/scripts/build.sh src "$VERSION" "$PWD/dist"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AltTab-${{ steps.v.outputs.version }}-unlocked
+          path: dist/*.zip
+
+      - name: Publish release
+        if: inputs.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          cat > notes.md <<EOF
+          AltTab $VERSION, built from upstream with the Pro gating removed.
+
+          Source: the \`unlocked\` branch (pristine upstream + \`scripts/unlock_pro.py\`).
+
+          ## Install
+
+          \`\`\`bash
+          curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/install.sh | bash
+          \`\`\`
+
+          The script downloads this release, verifies the Developer ID team and Apple
+          notarization, backs up any existing AltTab, and installs it. Manual install: unzip
+          and move \`AltTab.app\` to \`/Applications\`; removing quarantine is unnecessary.
+
+          Grant Accessibility in System Settings > Privacy & Security (Screen Recording too,
+          for window thumbnails). Moving from an older self-signed release changes the
+          designated requirement once, so the installer may ask you to grant permissions again.
+
+          ## Signing and notarization
+
+          Signed with a Developer ID Application certificate and notarized by Apple. Verify with:
+
+          \`\`\`bash
+          codesign -dvv /Applications/AltTab.app
+          spctl --assess --type execute --verbose=4 /Applications/AltTab.app
+          \`\`\`
+
+          Gatekeeper should report \`source=Notarized Developer ID\`. Subsequent releases signed
+          by the same team retain a stable designated requirement.
+          EOF
+          tag="v$VERSION-unlocked"
+          if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/*.zip --repo "$REPO" --clobber
+            gh release edit "$tag" --repo "$REPO" --title "AltTab $VERSION (unlocked)" --notes-file notes.md
+          else
+            gh release create "$tag" dist/*.zip \
+              --repo "$REPO" --title "AltTab $VERSION (unlocked)" --notes-file notes.md
+          fi
+
+      - name: Publish the Sparkle appcast
+        if: inputs.release
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          REPO: ${{ github.repository }}
+          TOKEN: ${{ github.token }}
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          : "${SPARKLE_ED_PRIVATE_KEY:?Missing SPARKLE_ED_PRIVATE_KEY}"
+          zip="dist/AltTab-$VERSION-unlocked.zip"
+          url="https://github.com/$REPO/releases/download/v$VERSION-unlocked/AltTab-$VERSION-unlocked.zip"
+          python3 ci/scripts/make_appcast.py "$zip" "$VERSION" "$url" appcast.xml
+          # `main` is a mirror the sync job force-pushes, so commit onto whatever it holds now
+          # rather than onto the tooling checkout this job was built from.
+          git clone -q --depth 1 --branch main \
+            "https://x-access-token:$TOKEN@github.com/$REPO.git" mainbranch
+          cp appcast.xml mainbranch/appcast.xml
+          cd mainbranch
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add appcast.xml
+          git diff --cached --quiet && { echo "appcast unchanged"; exit 0; }
+          git commit -qm "appcast: AltTab $VERSION"
+          git push -q origin HEAD:main
+
+      - name: Clean signing credentials
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/original-keychains.txt" ]; then
+            security list-keychains -d user -s $(cat "$RUNNER_TEMP/original-keychains.txt") || true
+          fi
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" >/dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP/identity.p12" "$RUNNER_TEMP/notarization.p8" \
+            "$RUNNER_TEMP/original-keychains.txt"

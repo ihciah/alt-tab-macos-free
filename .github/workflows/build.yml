@@ -1,0 +1,58 @@
+name: build
+
+concurrency:
+  # A newer release controller supersedes stale controllers; its token also cancels the old worker.
+  group: arm64-release-controller-${{ github.repository }}
+  cancel-in-progress: true
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        default: ''
+      release:
+        type: boolean
+        default: false
+      source:
+        type: string
+        default: unlocked
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to stamp (defaults to source/UNLOCKED_VERSION)'
+        type: string
+      release:
+        description: 'Publish a GitHub release'
+        type: boolean
+        default: false
+      source:
+        description: 'Source commit SHA or unlocked branch'
+        type: string
+        default: unlocked
+
+jobs:
+  dispatch:
+    # A Linux controller is not subject to the 15-minute macOS acquisition limit.
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      actions: write
+      checks: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: tooling
+          path: ci
+
+      - name: Build and publish the arm64 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SOURCE: ${{ inputs.source }}
+          TOOLING_REF: tooling
+          VERSION: ${{ inputs.version }}
+          RELEASE: ${{ inputs.release }}
+          DISPATCH_TOKEN: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: bash ci/scripts/run_build_with_retries.sh "$REPO" "$SOURCE" "$TOOLING_REF" "$VERSION" "$RELEASE"
